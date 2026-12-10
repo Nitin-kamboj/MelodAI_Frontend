@@ -1,20 +1,40 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
+
+const PACKAGES = [
+  {
+    id: "STARTER",
+    name: "Starter Pack",
+    credits: 10,
+    priceLabel: "$10.00",
+    description: "Great for trying out AI music tracks",
+  },
+  {
+    id: "PRO",
+    name: "Pro Pack",
+    credits: 250,
+    priceLabel: "$20.00",
+    description: "Best value for frequent track creation",
+    badge: "Best Value",
+  },
+];
 
 export function StripeCheckout() {
+  const [selectedPackageId, setSelectedPackageId] = useState("STARTER");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const API_BASE = import.meta.env.VITE_HTTP;
+
+  const API_BASE = import.meta.env.VITE_HTTP || "http://localhost:8081";
 
   const handleCheckout = async () => {
     setLoading(true);
     setError(null);
 
     const token = localStorage.getItem("token");
-    console.log("Token retrieved:", token);
-    console.log(
-      "Target URL:",
-      `${API_BASE}/api/payment/create-checkout-session`,
-    );
+    if (!token) {
+      setError("Please sign in before purchasing credits.");
+      setLoading(false);
+      return;
+    }
 
     try {
       const response = await fetch(
@@ -23,32 +43,26 @@ export function StripeCheckout() {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            ...(token && { Authorization: `Bearer ${token}` }),
+            Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({}),
-        },
+          body: JSON.stringify({ packageId: selectedPackageId }),
+        }
       );
-
-      // 👇 Log the exact status code from the server response
-      console.log("Response status:", response.status, response.statusText);
 
       if (!response.ok) {
         const errorText = await response.text();
-        console.log("Error body:", errorText);
         throw new Error(
-          `Server returned status ${response.status}: ${errorText || "Failed to initialize Stripe checkout session."}`,
+          `Server returned ${response.status}: ${errorText || "Failed to create Stripe checkout session."}`
         );
       }
 
       const data = await response.json();
-      console.log("Stripe response data:", data); // Check your console to see the exact keys
-
-      const redirectUrl = data.url || data.checkoutUrl;
+      const redirectUrl = data.checkoutUrl || data.url;
 
       if (redirectUrl) {
         window.location.href = redirectUrl;
       } else {
-        throw new Error("No checkout URL found in response.");
+        throw new Error("No checkout URL returned by server.");
       }
     } catch (err) {
       setError(err.message);
@@ -62,10 +76,53 @@ export function StripeCheckout() {
         💳
       </div>
 
-      <h2 className="text-xl font-bold text-slate-900 mb-2">Buy Credits</h2>
+      <h2 className="text-xl font-bold text-slate-900 mb-1.5">Buy Credits</h2>
       <p className="text-xs text-slate-500 mb-6">
-        Top up your balance to generate more AI soundscapes and tracks.
+        Select a credit pack to generate more AI soundscapes and tracks.
       </p>
+
+      <div className="space-y-3 mb-6 text-left">
+        {PACKAGES.map((pkg) => {
+          const isSelected = selectedPackageId === pkg.id;
+          return (
+            <button
+              key={pkg.id}
+              type="button"
+              onClick={() => setSelectedPackageId(pkg.id)}
+              className={`w-full p-4 rounded-xl border transition-all cursor-pointer flex items-center justify-between ${
+                isSelected
+                  ? "border-violet-600 bg-violet-50/60 ring-2 ring-violet-600/15"
+                  : "border-slate-200 bg-white hover:border-slate-300"
+              }`}
+            >
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-bold text-slate-900">
+                    {pkg.name}
+                  </span>
+                  {pkg.badge && (
+                    <span className="text-[10px] font-semibold uppercase tracking-wide px-2 py-0.5 rounded-full bg-violet-100 text-violet-700">
+                      {pkg.badge}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {pkg.description}
+                </p>
+              </div>
+
+              <div className="text-right shrink-0 ml-4">
+                <div className="text-sm font-bold text-violet-700">
+                  {pkg.credits} Credits
+                </div>
+                <div className="text-xs font-medium text-slate-600">
+                  {pkg.priceLabel}
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
 
       {error && (
         <div className="mb-4 p-3 text-xs font-medium text-rose-600 bg-rose-50 border border-rose-200 rounded-lg text-center">
@@ -79,7 +136,9 @@ export function StripeCheckout() {
         disabled={loading}
         className="w-full rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-medium py-3 text-sm shadow-xs transition-all duration-200 cursor-pointer disabled:opacity-50"
       >
-        {loading ? "Redirecting to Stripe..." : "Proceed to Secure Checkout"}
+        {loading
+          ? "Redirecting to Stripe..."
+          : `Proceed to Checkout (${selectedPackageId})`}
       </button>
     </div>
   );
