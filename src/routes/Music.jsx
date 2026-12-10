@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { RefreshToken } from "../utils/RefreshAccessToken";
 
 export const Route = createFileRoute("/Music")({
   component: Music,
@@ -17,9 +18,10 @@ export function Music() {
 
   useEffect(() => {
     const fetchUserLibrary = async () => {
-      const token = localStorage.getItem("token");
+      let token = localStorage.getItem("token");
+      const refreshToken = localStorage.getItem("refreshToken");
 
-      if (!token) {
+      if (!token && !refreshToken) {
         setRequiresAuth(true);
         setLoading(false);
         return;
@@ -29,11 +31,24 @@ export function Music() {
         setRequiresAuth(false);
         setError(null);
 
-        const response = await fetch(`${API_BASE}/api/music/my-library`, {
+        if (!token && refreshToken) {
+          token = await RefreshToken();
+        }
+
+        let response = await fetch(`${API_BASE}/api/music/my-library`, {
           headers: {
             Authorization: `Bearer ${token}`,
           },
         });
+
+        if (response.status === 401 && refreshToken) {
+          token = await RefreshToken();
+          response = await fetch(`${API_BASE}/api/music/my-library`, {
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          });
+        }
 
         if (response.status === 401 || response.status === 403) {
           setRequiresAuth(true);
@@ -45,15 +60,17 @@ export function Music() {
         }
 
         const data = await response.json();
-
-        // Filter for completed tracks with valid files
         const validTracks = data.filter(
           (track) => track.filePath !== null && track.status === "COMPLETED"
         );
 
         setMusic(validTracks);
       } catch (err) {
-        setError(err.message);
+        if (!localStorage.getItem("token") && !localStorage.getItem("refreshToken")) {
+          setRequiresAuth(true);
+        } else {
+          setError(err.message);
+        }
       } finally {
         setLoading(false);
       }
