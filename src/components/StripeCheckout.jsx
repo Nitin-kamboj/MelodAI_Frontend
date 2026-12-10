@@ -11,7 +11,7 @@ const PACKAGES = [
   {
     id: "PRO",
     name: "Pro Pack",
-    credits: 250,
+    credits: 25,
     priceLabel: "$20.00",
     description: "Best value for frequent track creation",
     badge: "Best Value",
