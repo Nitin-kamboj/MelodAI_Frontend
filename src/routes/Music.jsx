@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { RefreshToken } from "../utils/RefreshAccessToken";
 
@@ -16,68 +16,86 @@ export function Music() {
 
   const API_BASE = import.meta.env.VITE_HTTP || "http://localhost:8081";
 
-  useEffect(() => {
-    const fetchUserLibrary = async () => {
-      let token = localStorage.getItem("token");
-      const refreshToken = localStorage.getItem("refreshToken");
+  const fetchUserLibrary = useCallback(async () => {
+    let token = localStorage.getItem("token");
+    const refreshToken = localStorage.getItem("refreshToken");
 
-      if (!token && !refreshToken) {
-        setRequiresAuth(true);
-        setLoading(false);
-        return;
+    if (!token && !refreshToken) {
+      setRequiresAuth(true);
+      setLoading(false);
+      return;
+    }
+
+    try {
+      setRequiresAuth(false);
+      setError(null);
+
+      if (!token && refreshToken) {
+        token = await RefreshToken();
       }
 
-      try {
-        setRequiresAuth(false);
-        setError(null);
+      let response = await fetch(`${API_BASE}/api/music/my-library`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
 
-        if (!token && refreshToken) {
-          token = await RefreshToken();
-        }
-
-        let response = await fetch(`${API_BASE}/api/music/my-library`, {
+      if (response.status === 401 && refreshToken) {
+        token = await RefreshToken();
+        response = await fetch(`${API_BASE}/api/music/my-library`, {
           headers: {
             Authorization: `Bearer ${token}`,
           },
         });
-
-        if (response.status === 401 && refreshToken) {
-          token = await RefreshToken();
-          response = await fetch(`${API_BASE}/api/music/my-library`, {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-          });
-        }
-
-        if (response.status === 401 || response.status === 403) {
-          setRequiresAuth(true);
-          return;
-        }
-
-        if (!response.ok) {
-          throw new Error("Could not load your music tracks.");
-        }
-
-        const data = await response.json();
-        const validTracks = data.filter(
-          (track) => track.filePath !== null && track.status === "COMPLETED"
-        );
-
-        setMusic(validTracks);
-      } catch (err) {
-        if (!localStorage.getItem("token") && !localStorage.getItem("refreshToken")) {
-          setRequiresAuth(true);
-        } else {
-          setError(err.message);
-        }
-      } finally {
-        setLoading(false);
       }
-    };
 
-    fetchUserLibrary();
+      if (response.status === 401 || response.status === 403) {
+        setRequiresAuth(true);
+        return;
+      }
+
+      if (!response.ok) {
+        throw new Error("Could not load your music tracks.");
+      }
+
+      const data = await response.json();
+      const visibleTracks = data.filter(
+        (track) =>
+          track.status === "PENDING" ||
+          track.status === "PROCESSING" ||
+          (track.status === "COMPLETED" && track.filePath !== null)
+      );
+
+      setMusic(visibleTracks);
+    } catch (err) {
+      if (!localStorage.getItem("token") && !localStorage.getItem("refreshToken")) {
+        setRequiresAuth(true);
+      } else {
+        setError(err.message);
+      }
+    } finally {
+      setLoading(false);
+    }
   }, [API_BASE]);
+
+  useEffect(() => {
+    fetchUserLibrary();
+  }, [fetchUserLibrary]);
+
+  // Poll every 4 seconds only while at least one track is still generating
+  useEffect(() => {
+    const hasInProgress = music.some(
+      (track) => track.status === "PENDING" || track.status === "PROCESSING"
+    );
+
+    if (!hasInProgress) return;
+
+    const intervalId = setInterval(() => {
+      fetchUserLibrary();
+    }, 4000);
+
+    return () => clearInterval(intervalId);
+  }, [music, fetchUserLibrary]);
 
   const handlePlay = (id) => {
     setPlayingId(playingId === id ? null : id);
@@ -156,28 +174,38 @@ export function Music() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-6">
           {music.map((track) => {
+            const isGenerating =
+              track.status === "PENDING" || track.status === "PROCESSING";
             const isPlaying = playingId === track.id;
+
             return (
               <div
                 key={track.id}
                 className="flex flex-col border border-slate-200 bg-white rounded-xl shadow-xs overflow-hidden hover:shadow-md transition-shadow"
               >
-                {/* Play Button Area / Artwork Box */}
-                <div
-                  onClick={() => handlePlay(track.id)}
-                  className="h-44 bg-slate-100 flex items-center justify-center cursor-pointer group hover:bg-slate-200 transition-colors relative"
-                >
-                  <div className="w-12 h-12 rounded-full border border-slate-300 bg-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
-                    {isPlaying ? (
-                      <div className="w-4 h-4 bg-slate-800 rounded-xs"></div>
-                    ) : (
-                      <div className="w-0 h-0 border-t-[8px] border-t-transparent border-l-[12px] border-l-slate-800 border-b-[8px] border-b-transparent ml-1"></div>
-                    )}
+                {isGenerating ? (
+                  <div className="h-44 bg-violet-50 flex flex-col items-center justify-center gap-2 px-4 text-center">
+                    <div className="w-8 h-8 border-2 border-violet-600 border-t-transparent rounded-full animate-spin" />
+                    <span className="text-xs font-medium text-violet-700 tracking-wide">
+                      Generating audio...
+                    </span>
                   </div>
-                </div>
+                ) : (
+                  <div
+                    onClick={() => handlePlay(track.id)}
+                    className="h-44 bg-slate-100 flex items-center justify-center cursor-pointer group hover:bg-slate-200 transition-colors relative"
+                  >
+                    <div className="w-12 h-12 rounded-full border border-slate-300 bg-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+                      {isPlaying ? (
+                        <div className="w-4 h-4 bg-slate-800 rounded-xs"></div>
+                      ) : (
+                        <div className="w-0 h-0 border-t-[8px] border-t-transparent border-l-[12px] border-l-slate-800 border-b-[8px] border-b-transparent ml-1"></div>
+                      )}
+                    </div>
+                  </div>
+                )}
 
-                {/* Audio Player HTML element if playing */}
-                {isPlaying && track.filePath && (
+                {!isGenerating && isPlaying && track.filePath && (
                   <audio
                     src={track.filePath}
                     autoPlay
@@ -186,7 +214,6 @@ export function Music() {
                   />
                 )}
 
-                {/* Track Title Footer */}
                 <div className="border-t border-slate-100 py-3 px-4 bg-white text-center font-medium text-slate-800 tracking-wider text-sm truncate">
                   {track.title || "Untitled Track"}
                 </div>
